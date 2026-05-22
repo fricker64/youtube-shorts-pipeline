@@ -12,12 +12,17 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-# macOS font fallbacks; PIL's default bitmap font is the last resort.
-_FONT_CANDIDATES = [
+# Heavy display font for the title; clean bold for the caption body.
+# First existing file in each list wins; PIL's bitmap font is the last resort.
+_TITLE_FONTS = [
+    "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+    "/System/Library/Fonts/Supplemental/Impact.ttf",
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+]
+_BODY_FONTS = [
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/System/Library/Fonts/HelveticaNeue.ttc",
     "/System/Library/Fonts/Supplemental/Arial.ttf",
-    "/System/Library/Fonts/Helvetica.ttc",
-    "/Library/Fonts/Arial.ttf",
 ]
 
 
@@ -25,8 +30,8 @@ class ComposeError(RuntimeError):
     pass
 
 
-def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    for path in _FONT_CANDIDATES:
+def _load_font(candidates: list[str], size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    for path in candidates:
         if Path(path).exists():
             try:
                 return ImageFont.truetype(path, size)
@@ -49,31 +54,54 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> list[st
     return lines
 
 
+def _line_h(font, factor: float = 1.2) -> int:
+    ascent, descent = font.getmetrics()
+    return int((ascent + descent) * factor)
+
+
+def _layout_caption(draw, title: str, caption: str, base_size: int, max_w: int):
+    """Wrap title + caption at `base_size` and return (lines, fonts, line heights,
+    total block height). Used by the auto-fit loop below."""
+    title_font = _load_font(_TITLE_FONTS, int(base_size * 1.5))
+    body_font = _load_font(_BODY_FONTS, base_size)
+    title_lines = _wrap(draw, title.upper(), title_font, max_w)
+    body_lines = _wrap(draw, caption, body_font, max_w)
+    title_lh, body_lh = _line_h(title_font), _line_h(body_font)
+    gap = int(base_size * 0.6)
+    total_h = len(title_lines) * title_lh + (gap if body_lines else 0) + len(body_lines) * body_lh
+    return (title_lines, body_lines, title_font, body_font, title_lh, body_lh, gap, total_h)
+
+
 def render_caption_png(title: str, caption: str, out_png: Path, cfg: dict) -> Path:
     L = cfg["layout"]
     w, h, margin = L["width"], L["caption_height"], L["margin"]
     img = Image.new("RGB", (w, h), L["bg_color"])
     draw = ImageDraw.Draw(img)
-
-    title_font = _load_font(int(L["font_size"] * 1.4))
-    body_font = _load_font(L["font_size"])
     max_w = w - 2 * margin
+    avail_h = h - 2 * margin
 
-    title_lines = _wrap(draw, title.upper(), title_font, max_w)
-    body_lines = _wrap(draw, caption, body_font, max_w)
+    # Auto-shrink the font until the whole title+caption block fits the band,
+    # so no caption is ever clipped regardless of length.
+    size = int(L["font_size"])
+    layout = _layout_caption(draw, title, caption, size, max_w)
+    while layout[7] > avail_h and size > 22:
+        size -= 2
+        layout = _layout_caption(draw, title, caption, size, max_w)
+    title_lines, body_lines, title_font, body_font, title_lh, body_lh, gap, total_h = layout
 
-    def line_h(font) -> int:
-        bbox = font.getbbox("Ag")
-        return (bbox[3] - bbox[1]) + 14
+    y = max(margin, (h - total_h) // 2)
 
-    y = margin
-    for ln in title_lines:
-        draw.text((margin, y), ln, font=title_font, fill=L["text_color"])
-        y += line_h(title_font)
-    y += 24
-    for ln in body_lines:
-        draw.text((margin, y), ln, font=body_font, fill=L["text_color"])
-        y += line_h(body_font)
+    def draw_centered(lines, font, lh, start_y):
+        for ln in lines:
+            tw = draw.textlength(ln, font=font)
+            draw.text(((w - tw) / 2, start_y), ln, font=font, fill=L["text_color"])
+            start_y += lh
+        return start_y
+
+    y = draw_centered(title_lines, title_font, title_lh, y)
+    if body_lines:
+        y += gap
+        draw_centered(body_lines, body_font, body_lh, y)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_png)
