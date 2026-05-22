@@ -26,19 +26,48 @@ publisher/          # Agent: publishes the finished short to a YouTube account
 4. **Short generation** (`short-generator/`) — generate the short as a product of **clip + reaction + context**.
 5. **Publishing** (`publisher/`) — publish the finished short to a YouTube account.
 
-## Current priority — Proof of Concept
+## Implementation (POC working)
 
-The project is just starting. **Priority is a working proof of concept**, not the full pipeline:
+All LLM reasoning runs locally on **`qwen3:8b` via Ollama** (no API key/cost), behind one
+swappable interface (`lib/llm.py`). Config lives in `config.yaml`.
 
-- A basic movie clip
-- With context derived from a **simple persona**
-- End-to-end through to a generated short
+```
+pipeline.py            # orchestrator (resumable per (movie, persona) job)
+config.yaml            # model, clip length bounds, layout pixels, paths
+lib/llm.py             # Ollama JSON interface (strips qwen3 <think> blocks)
+lib/srt_utils.py       # SRT parse/clean + snap-to-cue window logic
+lib/config.py          # config loader
+context-extractor/
+  subtitles.py         # 1. sidecar .srt → embedded text track → fail loud on image-based
+  detect.py            # 2. LLM picks dramatic windows; snapped to real cue boundaries
+  context.py           # 3. LLM writes persona caption + 4-word title + stable id
+clip-generator/video.py    # 4. ffmpeg cut + center-crop to clip box (static crop)
+short-generator/compose.py # 5. Pillow caption band + ffmpeg vstack → 1080x1920 short
+publisher/youtube.py       # 7. YouTube Data API v3 upload (built, NOT run in POC)
+```
 
-The **AI-generated reaction** to the clip is **deferred to a future iteration**. For the POC, the short is built from the clip + context only.
+Key design choices: subtitles must be **text-based** (image-based PGS/VobSub and Whisper
+are out of POC scope — `subtitles.py` fails loudly). The detector's timestamps are always
+**snapped to actual SRT cue boundaries** and grown to the 20–60s bounds, never free-floating.
+Each stage caches artifacts in `clips/<job_id>/` so re-runs skip completed work.
+
+### Run it
+
+```bash
+brew install ffmpeg
+ollama serve & ollama pull qwen3:8b
+pip install -r requirements.txt
+python pipeline.py --movie movies/<film>.mkv --persona personas/cynic.json --max-clips 1
+# → personas/<persona>/clips/<id>_<four-word-title>/{short.mp4, context.txt, meta.json}
+```
+
+The **AI-generated multimedia reaction** (TTS/avatar) remains deferred — the POC short is
+clip + persona-voiced text caption only.
 
 ## Roadmap
 
-- [ ] POC: basic clip + context from a simple persona → short
-- [ ] AI-generated reaction to the clip, driven by persona
-- [ ] Full clip + reaction + context assembly
-- [ ] Automated publishing to YouTube
+- [x] POC: basic clip + context from a simple persona → short (clip + text caption)
+- [ ] AI-generated reaction to the clip, driven by persona (TTS/voiceover, then avatar)
+- [ ] OpenCV face-tracking crop (follow the main character) instead of static center-crop
+- [ ] Whisper fallback when no text subtitles exist
+- [ ] Wire up + run automated publishing to YouTube

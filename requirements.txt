@@ -1,0 +1,10 @@
+# Core pipeline
+ollama        # local LLM (qwen3:8b) client
+srt           # subtitle parsing
+pyyaml        # config
+Pillow        # caption rendering
+
+# Publisher (deferred — only needed to upload to YouTube)
+# google-api-python-client
+# google-auth-oauthlib
+# google-auth-httplib2

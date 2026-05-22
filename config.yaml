@@ -1,0 +1,32 @@
+# YouTube Shorts pipeline configuration
+
+llm:
+  model: "qwen3:8b"          # Ollama model used for all LLM reasoning
+  host: "http://localhost:11434"
+  # qwen3 emits <think>...</think> reasoning; we strip it before parsing.
+  temperature: 0.3
+  num_ctx: 8192              # context window per request (tokens)
+
+clip:
+  min_seconds: 20
+  max_seconds: 60
+
+detect:
+  chunk_cues: 250           # subtitle cues per LLM chunk
+  chunk_overlap_cues: 25    # overlap between chunks
+  max_candidates: 8         # cap total candidates kept after merge/dedupe
+
+layout:
+  width: 1080
+  height: 1920
+  caption_height: 520       # top band for the persona caption
+  clip_height: 1400         # bottom region for the movie clip (520 + 1400 = 1920)
+  bg_color: "#0d0d0d"
+  text_color: "#ffffff"
+  font_size: 56
+  margin: 60
+
+paths:
+  movies: "movies"
+  personas: "personas"
+  work: "clips"             # per-job intermediate working dir root

@@ -21,7 +21,12 @@ npm-debug.log*
 clips/*
 movies/*
 shorts/*
+personas/*/clips/
 !**/.gitkeep
+
+# Publisher OAuth secrets/tokens
+publisher/client_secret.json
+publisher/token.json
 
 # Logs
 *.log
