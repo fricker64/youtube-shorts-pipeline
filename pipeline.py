@@ -82,7 +82,11 @@ def run(movie_path: str, persona_path: str, max_clips: int, cfg: dict) -> None:
     if not candidates:
         sys.exit("no valid candidate clips found")
 
-    persona_out = ROOT / cfg["paths"]["personas"] / persona_name / "clips"
+    # Generated artifacts live under output/<persona>/<date>/, keeping personas/
+    # as pure config.
+    from datetime import date
+
+    persona_out = ROOT / cfg["paths"]["output"] / persona_name / date.today().isoformat()
 
     for i, clip in enumerate(candidates[:max_clips], 1):
         print(f"→ clip {i}/{min(max_clips, len(candidates))}  [{clip['start']:.0f}-{clip['end']:.0f}s]")
@@ -103,12 +107,14 @@ def run(movie_path: str, persona_path: str, max_clips: int, cfg: dict) -> None:
             (clip_dir / "context.txt").write_text(meta["caption"])
 
         # Stage 4: cut + crop
-        print("   [4/6] extracting clip")
-        clip_mp4 = video.extract_clip(movie, meta["start"], meta["end"], clip_dir / "clip.mp4", cfg)
+        clip_target = clip_dir / "clip.mp4"
+        print("   [4/6] clip (cached)" if clip_target.exists() else "   [4/6] extracting clip")
+        clip_mp4 = video.extract_clip(movie, meta["start"], meta["end"], clip_target, cfg)
 
         # Stage 5: compose
-        print("   [5/6] composing short")
-        short_mp4 = compose.compose_short(clip_mp4, meta["title"], meta["caption"], clip_dir / "short.mp4", cfg)
+        short_target = clip_dir / "short.mp4"
+        print("   [5/6] short (cached)" if short_target.exists() else "   [5/6] composing short")
+        short_mp4 = compose.compose_short(clip_mp4, meta["title"], meta["caption"], short_target, cfg)
 
         # Stage 6: publish to persona output folder
         dest = persona_out / f"{meta['id']}_{meta['title_slug']}"

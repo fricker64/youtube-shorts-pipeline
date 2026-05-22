@@ -30,3 +30,4 @@ paths:
   movies: "movies"
   personas: "personas"
   work: "clips"             # per-job intermediate working dir root
+  output: "output"          # finished shorts: output/<persona>/<date>/<id>_<title>/

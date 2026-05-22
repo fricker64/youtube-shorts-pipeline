@@ -21,7 +21,7 @@ npm-debug.log*
 clips/*
 movies/*
 shorts/*
-personas/*/clips/
+output/
 !**/.gitkeep
 
 # Publisher OAuth secrets/tokens
