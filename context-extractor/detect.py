@@ -74,8 +74,17 @@ def detect_clips(cues: list[Cue], llm: LLM, cfg: dict) -> list[dict]:
     dcfg = cfg["detect"]
     n_per_chunk = max(1, dcfg["max_candidates"] // 2)
 
+    chunks = list(_chunks(cues, dcfg["chunk_cues"], dcfg["chunk_overlap_cues"]))
+    # On very long movies, cap the number of (sequential, ~6GB-model) LLM calls by
+    # sampling chunks evenly across the film instead of scanning every one.
+    max_chunks = dcfg.get("max_chunks", 0)
+    if max_chunks and len(chunks) > max_chunks:
+        step = len(chunks) / max_chunks
+        chunks = [chunks[int(i * step)] for i in range(max_chunks)]
+    print(f"   {len(chunks)} transcript chunks → LLM", flush=True)
+
     raw: list[dict] = []
-    for chunk in _chunks(cues, dcfg["chunk_cues"], dcfg["chunk_overlap_cues"]):
+    for chunk in chunks:
         prompt = _PROMPT.format(
             n=n_per_chunk, min_s=min_s, max_s=max_s,
             transcript=transcript_lines(chunk),

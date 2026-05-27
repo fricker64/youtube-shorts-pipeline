@@ -61,6 +61,15 @@ python pipeline.py --movie movies/<film>.mkv --persona personas/cynic.json --max
 # → personas/<persona>/clips/<id>_<four-word-title>/{short.mp4, context.txt, meta.json}
 ```
 
+**Memory + speed note:** the movie is never loaded into RAM — clips are cut with ffmpeg
+input seek and only the ≤60s window is re-encoded. The peak RAM user is the local model;
+the pipeline runs all LLM stages first, then `unload()`s the model *before* any ffmpeg, so
+the two never compete. Default model is `qwen3:4b` (~3GB, ~89s/detect call on a base M1);
+`qwen3:8b` gives better clip picks but is ~1.75x slower (~157s/call, ~6GB). Detect is
+**prefill-bound** — most of each call is just reading the 250-cue transcript — so on slow
+hardware also lower `detect.max_chunks` (scan fewer sections) for quicker POC runs.
+`ffmpeg.nice`/`ffmpeg.threads` keep encodes from starving the OS.
+
 The **AI-generated multimedia reaction** (TTS/avatar) remains deferred — the POC short is
 clip + persona-voiced text caption only.
 

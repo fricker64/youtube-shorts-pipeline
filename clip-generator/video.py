@@ -15,6 +15,15 @@ class VideoError(RuntimeError):
     pass
 
 
+def _ffmpeg_base(cfg: dict) -> list[str]:
+    """`ffmpeg` invocation prefixed with `nice` and carrying a `-threads` cap, so
+    encodes don't monopolise a low-RAM/low-core machine. Both are config-driven."""
+    fc = cfg.get("ffmpeg", {})
+    nice = fc.get("nice", 0)
+    prefix = ["nice", "-n", str(nice)] if nice else []
+    return prefix + ["ffmpeg", "-y", "-threads", str(fc.get("threads", 0))]
+
+
 def extract_clip(movie: str | Path, start: float, end: float, out_path: str | Path, cfg: dict) -> Path:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -31,7 +40,7 @@ def extract_clip(movie: str | Path, start: float, end: float, out_path: str | Pa
         f"crop={w}:{h}"
     )
     cmd = [
-        "ffmpeg", "-y",
+        *_ffmpeg_base(cfg),
         "-ss", f"{start:.3f}", "-i", str(movie),
         "-t", f"{duration:.3f}",
         "-vf", vf,

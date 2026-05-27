@@ -1,11 +1,16 @@
 # YouTube Shorts pipeline configuration
 
 llm:
-  model: "qwen3:8b"          # Ollama model used for all LLM reasoning
+  # Ollama model for all LLM reasoning. On a base M1, qwen3:8b runs ~157s/detect call
+  # (prefill-bound); qwen3:4b is ~1.75x faster (~89s) with clean JSON and lower RAM,
+  # so it's the default here. Bump back to "qwen3:8b" for higher-quality clip picks if
+  # you can spare the time. The pipeline unloads the model before ffmpeg runs.
+  model: "qwen3:4b"
   host: "http://localhost:11434"
   # qwen3 emits <think>...</think> reasoning; we strip it before parsing.
   temperature: 0.3
   num_ctx: 8192              # context window per request (tokens)
+  keep_alive: "5m"          # how long Ollama keeps the model loaded between calls
 
 clip:
   min_seconds: 20
@@ -15,6 +20,11 @@ detect:
   chunk_cues: 250           # subtitle cues per LLM chunk
   chunk_overlap_cues: 25    # overlap between chunks
   max_candidates: 8         # cap total candidates kept after merge/dedupe
+  max_chunks: 16            # cap LLM calls on very long movies (0 = unlimited)
+
+ffmpeg:
+  threads: 0                # 0 = ffmpeg default; set lower to keep the OS responsive
+  nice: 10                  # run encodes at lower priority (0 = don't renice)
 
 layout:
   width: 1080

@@ -117,9 +117,13 @@ def compose_short(clip_mp4: Path, title: str, caption: str, out_mp4: Path, cfg: 
     caption_png = out_mp4.parent / "caption.png"
     render_caption_png(title, caption, caption_png, cfg)
 
+    fc = cfg.get("ffmpeg", {})
+    nice = fc.get("nice", 0)
+    prefix = ["nice", "-n", str(nice)] if nice else []
+
     # Caption (looped still) on top, clip below -> vstack to 1080x1920, clip audio.
     cmd = [
-        "ffmpeg", "-y",
+        *prefix, "ffmpeg", "-y", "-threads", str(fc.get("threads", 0)),
         "-loop", "1", "-i", str(caption_png),
         "-i", str(clip_mp4),
         "-filter_complex", "[0:v][1:v]vstack=inputs=2[v]",

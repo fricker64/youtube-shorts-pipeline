@@ -26,6 +26,10 @@ class LLM:
         self.host = cfg.get("host", "http://localhost:11434")
         self.temperature = cfg.get("temperature", 0.3)
         self.num_ctx = cfg.get("num_ctx", 8192)
+        # How long Ollama keeps the model resident after a call. The pipeline
+        # calls unload() once LLM work is done so the ~6GB model is freed before
+        # the ffmpeg stages, instead of lingering for the default 5 minutes.
+        self.keep_alive = cfg.get("keep_alive", "5m")
         self.client = ollama.Client(host=self.host)
 
     def complete_json(self, prompt: str, *, retries: int = 2) -> Any:
@@ -51,9 +55,18 @@ class LLM:
             prompt=prompt,
             format="json",
             think=False,  # ask qwen3 to skip its reasoning trace
+            keep_alive=self.keep_alive,
             options={"temperature": self.temperature, "num_ctx": self.num_ctx},
         )
         return resp.get("response", "")
+
+    def unload(self) -> None:
+        """Evict the model from memory (keep_alive=0). Call after the last LLM
+        stage so the video stages don't compete with a resident ~6GB model."""
+        try:
+            self.client.generate(model=self.model, prompt="", keep_alive=0)
+        except Exception:
+            pass  # best-effort: never let cleanup break the pipeline
 
 
 def _extract_json(text: str) -> Any:

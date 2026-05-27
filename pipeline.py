@@ -16,12 +16,18 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import importlib.util
 import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
+
+# Flush every progress line immediately — otherwise, if the machine locks up under
+# memory pressure, buffered stdout is lost and we can't see which stage was running.
+print = functools.partial(print, flush=True)  # noqa: A001
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
@@ -50,6 +56,27 @@ def _job_id(movie: Path, persona_name: str) -> str:
     return hashlib.sha1(f"{movie.name}:{persona_name}".encode()).hexdigest()[:10]
 
 
+def _probe_movie(movie: Path) -> None:
+    """Log size + duration + video resolution/codec so an oversized or odd source
+    is visible up front. Best-effort: never block the run on a probe failure."""
+    size_gb = movie.stat().st_size / 1e9
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error",
+             "-show_entries", "format=duration",
+             "-show_entries", "stream=codec_type,codec_name,width,height",
+             "-of", "json", str(movie)],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        info = json.loads(out)
+        dur = float(info.get("format", {}).get("duration", 0)) / 60
+        v = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
+        res = f"{v.get('width', '?')}x{v.get('height', '?')} {v.get('codec_name', '?')}"
+        print(f"   {movie.name}: {size_gb:.1f} GB, {dur:.0f} min, {res}")
+    except (subprocess.CalledProcessError, ValueError, KeyError):
+        print(f"   {movie.name}: {size_gb:.1f} GB (ffprobe details unavailable)")
+
+
 def run(movie_path: str, persona_path: str, max_clips: int, cfg: dict) -> None:
     movie = Path(movie_path)
     if not movie.exists():
@@ -60,6 +87,9 @@ def run(movie_path: str, persona_path: str, max_clips: int, cfg: dict) -> None:
     job_dir = ROOT / cfg["paths"]["work"] / _job_id(movie, persona_name)
     job_dir.mkdir(parents=True, exist_ok=True)
     llm = LLM(cfg["llm"])
+
+    print("→ [0/6] source")
+    _probe_movie(movie)
 
     # Stage 1: subtitles
     print("→ [1/6] acquiring subtitles")
@@ -88,8 +118,15 @@ def run(movie_path: str, persona_path: str, max_clips: int, cfg: dict) -> None:
 
     persona_out = ROOT / cfg["paths"]["output"] / persona_name / date.today().isoformat()
 
-    for i, clip in enumerate(candidates[:max_clips], 1):
-        print(f"→ clip {i}/{min(max_clips, len(candidates))}  [{clip['start']:.0f}-{clip['end']:.0f}s]")
+    selected = candidates[:max_clips]
+    n = len(selected)
+
+    # Phase A — all LLM work first (stage 3), so the model can be unloaded before
+    # any ffmpeg runs. This keeps the ~6GB model from sitting in RAM during encodes
+    # (the peak that swap-locks a 16GB Mac). `jobs` carries each clip into phase B.
+    jobs: list[dict] = []
+    for i, clip in enumerate(selected, 1):
+        print(f"→ clip {i}/{n}  [{clip['start']:.0f}-{clip['end']:.0f}s]")
         cid = hashlib.sha1(
             f"{persona_name}:{clip['start']:.2f}:{clip['end']:.2f}".encode()
         ).hexdigest()[:8]
@@ -105,6 +142,16 @@ def run(movie_path: str, persona_path: str, max_clips: int, cfg: dict) -> None:
             meta = context.build_context(clip, cues, persona, llm)
             meta_file.write_text(json.dumps(meta, indent=2))
             (clip_dir / "context.txt").write_text(meta["caption"])
+        jobs.append({"clip_dir": clip_dir, "meta_file": meta_file, "meta": meta})
+
+    # Free the LLM before the video stages: ffmpeg never competes with the model.
+    print("→ unloading LLM model before video stages")
+    llm.unload()
+
+    # Phase B — video stages (4-6), one ffmpeg process at a time.
+    for i, job in enumerate(jobs, 1):
+        clip_dir, meta_file, meta = job["clip_dir"], job["meta_file"], job["meta"]
+        print(f"→ clip {i}/{n}  [{meta['start']:.0f}-{meta['end']:.0f}s]")
 
         # Stage 4: cut + crop
         clip_target = clip_dir / "clip.mp4"
